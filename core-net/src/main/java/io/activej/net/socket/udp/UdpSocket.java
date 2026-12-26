@@ -254,7 +254,10 @@ public final class UdpSocket extends AbstractNioReactive implements IUdpSocket, 
 		}
 		return Promise.ofCallback(cb -> {
 			writeQueue.add(new Tuple2<>(packet, cb));
-			onWriteReady();
+			// if others are waiting already, this packet waits for its turn behind them
+			if (writeQueue.size() == 1) {
+				onWriteReady();
+			}
 		});
 	}
 
@@ -270,24 +273,30 @@ public final class UdpSocket extends AbstractNioReactive implements IUdpSocket, 
 			ByteBuffer buffer = packet.getBuf().toReadByteBuffer();
 
 			try {
-				if (channel.send(buffer, packet.getSocketAddress()) == 0) {
+				// 0 means that there is no room, unless the packet is empty
+				if (channel.send(buffer, packet.getSocketAddress()) == 0 && buffer.hasRemaining()) {
 					break;
 				}
-			} catch (IOException e) {
-				if (inspector != null) {
-					inspector.onSendError(this, e);
+			} catch (Exception e) {
+				// the packet is refused, so the ones behind it must not wait for it
+				writeQueue.poll();
+				if (inspector != null && e instanceof IOException ioException) {
+					inspector.onSendError(this, ioException);
 				}
-				break;
+				packet.recycle();
+				entry.value2().setException(e);
+				continue;
 			}
 			// at this point the packet is *sent* so we poll the queue and recycle the packet
-			entry.value2().set(null);
+			writeQueue.poll();
 
 			if (inspector != null) {
 				inspector.onSend(this, packet);
 			}
 
-			writeQueue.poll();
 			packet.recycle();
+			// the callback comes last, because it may send the next packet
+			entry.value2().set(null);
 		}
 		writeInterest(!writeQueue.isEmpty());
 	}

@@ -201,7 +201,7 @@ public final class DnsClient extends AbstractNioReactive
 					inspector.onDnsQuery(query, payload);
 				}
 
-				// ignore the result because soon, or later it will be sent and just completed
+				// ignore the result: if the packet is refused, the query ends with its timeout
 				socket.send(UdpPacket.of(payload, dnsServerAddress));
 
 				// here we use that transactions map because it easily could go completely out of order, and we should be ok with that
